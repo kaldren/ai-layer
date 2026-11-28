@@ -107,6 +107,8 @@ jobs:
           anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           github_token: ${{ steps.app.outputs.token }}
+          # Steps chain through our own App (e.g. planner adds `ready`); allow only that bot.
+          allowed_bots: ${{ steps.app.outputs.app-slug }}
           prompt: |
             You are the `${{ inputs.agent }}` agent of the AI layer.
             Read `.ai-layer/.claude/agents/${{ inputs.agent }}.md` and follow it exactly.
