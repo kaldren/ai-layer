@@ -55,6 +55,22 @@ jobs:
           git config user.name  "${{ steps.app.outputs.app-slug }}[bot]"
           git config user.email "${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com"
 
+      # Fail fast with a readable error (claude-code-action hides it) when the key or model is wrong.
+      - name: Check Anthropic credentials
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+        run: |
+          [ -z "$ANTHROPIC_API_KEY" ] && { echo "No ANTHROPIC_API_KEY; assuming CLAUDE_CODE_OAUTH_TOKEN."; exit 0; }
+          code=$(curl -sS -o resp.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+            -d "{\"model\":\"$MODEL\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+          if [ "$code" != "200" ]; then
+            echo "::error::Anthropic API returned $code: $(jq -r '.error.type + ": " + .error.message' resp.json)"
+            exit 1
+          fi
+          echo "Anthropic API OK ($MODEL)"
+
       - uses: anthropics/claude-code-action@v1
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
