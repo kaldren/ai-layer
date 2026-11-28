@@ -46,7 +46,7 @@ Labels move each issue from one step to the next:
 ### Plug in an app repo
 
 1. Create a GitHub App with read/write on contents, issues, pull requests and workflows. Install it on the app repo.
-2. Add these secrets to the app repo: `AI_LAYER_APP_ID`, `AI_LAYER_APP_PRIVATE_KEY`, and `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`.
+2. Add these secrets to the app repo: `AI_LAYER_APP_ID` and `AI_LAYER_APP_PRIVATE_KEY`. For Claude, the default is keyless: set the repo variables `ANTHROPIC_FEDERATION_RULE_ID`, `ANTHROPIC_ORGANIZATION_ID` and `ANTHROPIC_SERVICE_ACCOUNT_ID` (Console → Settings → Workload identity; rule subject prefix `repo:<owner>/`). The fallback is an `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` secret, which takes precedence when set.
 3. Copy `templates/app-repo/.github/` into the app repo, then set `deploy-command` in its `ai-sdlc.yml`.
 4. Run `scripts/setup-labels.sh owner/repo`.
 5. In the repo settings, turn on auto-merge. Protect main with your CI as a required check, and require no approvals: an app can't approve its own PR.

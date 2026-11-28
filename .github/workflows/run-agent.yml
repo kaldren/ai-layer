@@ -21,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write   # keyless Claude API auth (workload identity federation)
 
 jobs:
   run:
@@ -77,6 +78,10 @@ jobs:
         with:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Keyless auth: repo variables (identifiers, not secrets). Used only when no key/token secret is set.
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           github_token: ${{ steps.app.outputs.token }}
           prompt: |
             You are the `${{ inputs.agent }}` agent of the AI layer.
