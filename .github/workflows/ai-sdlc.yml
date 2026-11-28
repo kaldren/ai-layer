@@ -119,9 +119,10 @@ jobs:
         run: |
           parent=$(printf '%s\n' "$BODY" | sed -n 's/^Parent: #\([0-9][0-9]*\).*/\1/p' | head -1)
           [ -z "$parent" ] && { echo "No parent"; exit 0; }
-          open=$(gh issue list --state open --label ticket --limit 100 --json number,body \
-            | jq --arg p "$parent" '[.[] | select(.body | test("^Parent: #" + $p + "\\b"; "m"))
-                 | {n: .number, o: ((.body | capture("Order: (?<o>[0-9]+)").o // "999") | tonumber)}] | sort_by(.o)')
+          # Native sub-issues of the PRD, in order.
+          open=$(gh api "repos/$GH_REPO/issues/$parent/sub_issues?per_page=100" \
+            | jq '[.[] | select(.state == "open")
+                 | {n: .number, o: ((.body // "" | capture("Order: (?<o>[0-9]+)").o // "999") | tonumber)}] | sort_by(.o)')
           next=$(echo "$open" | jq -r '.[0].n // empty')
           if [ -n "$next" ]; then
             gh issue edit "$next" --remove-label blocked --add-label ready
