@@ -16,12 +16,11 @@ on:
     secrets:
       ANTHROPIC_API_KEY:         { required: false }
       CLAUDE_CODE_OAUTH_TOKEN:   { required: false }
-      AI_LAYER_APP_ID:           { required: true }
-      AI_LAYER_APP_PRIVATE_KEY:  { required: true }
+      AI_LAYER_APP_ID:           { required: false }
+      AI_LAYER_APP_PRIVATE_KEY:  { required: false }
 
 permissions:
   contents: read
-  id-token: write
 
 jobs:
   run:
