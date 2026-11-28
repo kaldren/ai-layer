@@ -60,17 +60,41 @@ jobs:
       - name: Check Anthropic credentials
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          HAS_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          RULE: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ORG: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          SVAC: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           MODEL: ${{ inputs.model }}
         run: |
-          [ -z "$ANTHROPIC_API_KEY" ] && { echo "No ANTHROPIC_API_KEY; assuming CLAUDE_CODE_OAUTH_TOKEN."; exit 0; }
-          code=$(curl -sS -o resp.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
-            -H "x-api-key: $ANTHROPIC_API_KEY" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
-            -d "{\"model\":\"$MODEL\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
-          if [ "$code" != "200" ]; then
-            echo "::error::Anthropic API returned $code: $(jq -r '.error.type + ": " + .error.message' resp.json)"
-            exit 1
+          fail() { echo "::error::$1"; exit 1; }
+          if [ -n "$ANTHROPIC_API_KEY" ]; then
+            auth="x-api-key: $ANTHROPIC_API_KEY"; mode="API key"
+          elif [ "$HAS_OAUTH" = "true" ]; then
+            echo "Using CLAUDE_CODE_OAUTH_TOKEN; skipping check."; exit 0
+          elif [ -n "$RULE" ] && [ -n "$ORG" ]; then
+            mode="workload identity federation"
+            [ -z "$ACTIONS_ID_TOKEN_REQUEST_URL" ] && fail "No OIDC token available. The caller workflow must grant 'id-token: write'."
+            jwt=$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+              "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=https://api.anthropic.com" | jq -r .value)
+            echo "::add-mask::$jwt"
+            echo "OIDC subject: $(echo "$jwt" | cut -d. -f2 | tr '_-' '/+' | base64 -d 2>/dev/null | jq -r .sub)"
+            code=$(curl -sS -o tok.json -w '%{http_code}' https://api.anthropic.com/v1/oauth/token \
+              -H "content-type: application/json" \
+              -d "$(jq -n --arg a "$jwt" --arg r "$RULE" --arg o "$ORG" --arg s "$SVAC" \
+                   '{grant_type:"urn:ietf:params:oauth:grant-type:jwt-bearer", assertion:$a, federation_rule_id:$r, organization_id:$o}
+                    + (if $s != "" then {service_account_id:$s} else {} end)')")
+            [ "$code" = "200" ] || fail "Token exchange returned $code: $(jq -r '(.error.type // .error) + ": " + (.error.message // .error_description // "")' tok.json). For 401, see Console → Settings → Workload identity → history."
+            token=$(jq -r .access_token tok.json); rm -f tok.json
+            echo "::add-mask::$token"
+            auth="authorization: Bearer $token"
+          else
+            fail "No Claude credentials. Set the ANTHROPIC_FEDERATION_RULE_ID and ANTHROPIC_ORGANIZATION_ID repo variables, or an ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN secret."
           fi
-          echo "Anthropic API OK ($MODEL)"
+          code=$(curl -sS -o resp.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "$auth" -H "anthropic-version: 2023-06-01" -H "content-type: application/json" \
+            -d "{\"model\":\"$MODEL\",\"max_tokens\":1,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}")
+          [ "$code" = "200" ] || fail "Anthropic API returned $code ($mode, model $MODEL): $(jq -r '.error.type + ": " + .error.message' resp.json)"
+          echo "Anthropic API OK ($mode, model $MODEL)"
 
       - uses: anthropics/claude-code-action@v1
         env:
