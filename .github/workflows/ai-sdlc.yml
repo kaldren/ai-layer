@@ -1,0 +1,165 @@
+# Reusable router: app repos call this on issue, PR and push events.
+# It picks the right step of the flow:
+#   intent -> PRD -> (human: approved) -> tickets -> PR -> review -> auto-merge -> deploy
+name: ai-sdlc
+
+on:
+  workflow_call:
+    inputs:
+      deploy-command: { type: string, default: "" }   # shell command run on push to main; empty = stub
+      model:          { type: string, default: "claude-opus-5-5" }
+      ai-layer-ref:   { type: string, default: "main" }
+    secrets:
+      ANTHROPIC_API_KEY:         { required: false }
+      CLAUDE_CODE_OAUTH_TOKEN:   { required: false }
+      AI_LAYER_APP_ID:           { required: true }
+      AI_LAYER_APP_PRIVATE_KEY:  { required: true }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  # 1. intent -> PRD. Only for collaborators (or bots), so strangers can't spend your tokens.
+  prd:
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      github.event.label.name == 'intent' &&
+      (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) ||
+       github.event.sender.type == 'Bot')
+    uses: kaldren/ai-layer/.github/workflows/run-agent.yml@main
+    secrets: inherit
+    with:
+      agent: prd-writer
+      number: ${{ format('{0}', github.event.issue.number) }}
+      task: "Write the PRD for issue #${{ github.event.issue.number }}."
+      model: ${{ inputs.model }}
+      ai-layer-ref: ${{ inputs.ai-layer-ref }}
+
+  # 2. approved PRD -> tickets
+  plan:
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      github.event.label.name == 'approved' &&
+      contains(github.event.issue.labels.*.name, 'prd-review')
+    uses: kaldren/ai-layer/.github/workflows/run-agent.yml@main
+    secrets: inherit
+    with:
+      agent: planner
+      number: ${{ format('{0}', github.event.issue.number) }}
+      task: "Split the approved PRD in issue #${{ github.event.issue.number }} into tickets."
+      model: ${{ inputs.model }}
+      ai-layer-ref: ${{ inputs.ai-layer-ref }}
+
+  # 3. ready ticket -> PR
+  develop:
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'labeled' &&
+      github.event.label.name == 'ready' &&
+      contains(github.event.issue.labels.*.name, 'ticket')
+    uses: kaldren/ai-layer/.github/workflows/run-agent.yml@main
+    secrets: inherit
+    with:
+      agent: developer
+      number: ${{ format('{0}', github.event.issue.number) }}
+      task: "Implement ticket #${{ github.event.issue.number }} and open a PR."
+      model: ${{ inputs.model }}
+      ai-layer-ref: ${{ inputs.ai-layer-ref }}
+
+  # 4a. review requested changes -> developer fixes the PR
+  fix:
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'labeled' &&
+      github.event.label.name == 'changes-requested' &&
+      contains(github.event.pull_request.labels.*.name, 'ai-pr')
+    uses: kaldren/ai-layer/.github/workflows/run-agent.yml@main
+    secrets: inherit
+    with:
+      agent: developer
+      number: ${{ format('{0}', github.event.pull_request.number) }}
+      ref: ${{ github.event.pull_request.head.ref }}
+      task: "Fix PR #${{ github.event.pull_request.number }} after review."
+      model: ${{ inputs.model }}
+      ai-layer-ref: ${{ inputs.ai-layer-ref }}
+
+  # 4b. new AI PR, or fixes pushed -> review (approve + auto-merge, or request changes)
+  review:
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      contains(github.event.pull_request.labels.*.name, 'ai-pr') &&
+      ((github.event.action == 'labeled'   && github.event.label.name == 'ai-pr') ||
+       (github.event.action == 'unlabeled' && github.event.label.name == 'changes-requested'))
+    uses: kaldren/ai-layer/.github/workflows/run-agent.yml@main
+    secrets: inherit
+    with:
+      agent: reviewer
+      number: ${{ format('{0}', github.event.pull_request.number) }}
+      task: "Review PR #${{ github.event.pull_request.number }}."
+      allowed-tools: "Bash,Read,Glob,Grep"
+      model: ${{ inputs.model }}
+      ai-layer-ref: ${{ inputs.ai-layer-ref }}
+
+  # 5. ticket closed -> unblock the next ticket, or close the PRD when all are done. Plain bash, no LLM.
+  advance:
+    if: >-
+      github.event_name == 'issues' && github.event.action == 'closed' &&
+      contains(github.event.issue.labels.*.name, 'ticket')
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AI_LAYER_APP_ID }}
+          private-key: ${{ secrets.AI_LAYER_APP_PRIVATE_KEY }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          BODY: ${{ github.event.issue.body }}
+        run: |
+          parent=$(printf '%s\n' "$BODY" | sed -n 's/^Parent: #\([0-9][0-9]*\).*/\1/p' | head -1)
+          [ -z "$parent" ] && { echo "No parent"; exit 0; }
+          open=$(gh issue list --state open --label ticket --limit 100 --json number,body \
+            | jq --arg p "$parent" '[.[] | select(.body | test("^Parent: #" + $p + "\\b"; "m"))
+                 | {n: .number, o: ((.body | capture("Order: (?<o>[0-9]+)").o // "999") | tonumber)}] | sort_by(.o)')
+          next=$(echo "$open" | jq -r '.[0].n // empty')
+          if [ -n "$next" ]; then
+            gh issue edit "$next" --remove-label blocked --add-label ready
+          else
+            gh issue comment "$parent" --body "All tickets done. Deploying from main."
+            gh issue edit "$parent" --remove-label in-progress
+            gh issue close "$parent" --reason completed
+          fi
+
+  # 6. merge to main -> deploy. On failure, open a bug intent (it goes back through the PRD gate).
+  deploy:
+    if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy
+        env:
+          DEPLOY_COMMAND: ${{ inputs.deploy-command }}
+        run: |
+          if [ -z "$DEPLOY_COMMAND" ]; then
+            echo "No deploy-command set. Pass one from the caller workflow."; exit 0
+          fi
+          bash -euo pipefail -c "$DEPLOY_COMMAND"
+      - id: app
+        if: failure()
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AI_LAYER_APP_ID }}
+          private-key: ${{ secrets.AI_LAYER_APP_PRIVATE_KEY }}
+      - if: failure()
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh issue create --label bug --label intent \
+            --title "[Bug] Deploy failed at ${GITHUB_SHA::7}" \
+            --body "### What
+          Deploy failed for commit ${GITHUB_SHA}. Logs: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+          ### Why
+          main is not deployed. Find the cause from the logs and fix it."

@@ -1,0 +1,24 @@
+name: Intent
+description: A feature idea. The AI layer turns it into a PRD, tickets, PRs and a deploy.
+title: "[Intent] "
+labels: [intent]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What
+      description: What should exist when this is done?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: Who needs it and what problem it solves.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Optional. Tech choices, deadlines, things to avoid.

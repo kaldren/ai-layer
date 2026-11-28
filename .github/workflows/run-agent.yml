@@ -1,0 +1,75 @@
+# Reusable: runs one ai-layer agent (from .claude/agents/<agent>.md) against an issue or PR in the calling repo.
+name: run-agent
+
+on:
+  workflow_call:
+    inputs:
+      agent:          { type: string, required: true }   # prd-writer | planner | developer | reviewer
+      number:         { type: string, required: true }   # issue or PR number
+      task:           { type: string, required: true }   # one-line task for the agent
+      ref:            { type: string, default: "" }      # branch to check out (PR fixes)
+      allowed-tools:  { type: string, default: "Bash,Read,Write,Edit,Glob,Grep" }
+      model:          { type: string, default: "claude-opus-5-5" }
+      max-turns:      { type: string, default: "80" }
+      ai-layer-repo:  { type: string, default: "kaldren/ai-layer" }
+      ai-layer-ref:   { type: string, default: "main" }
+    secrets:
+      ANTHROPIC_API_KEY:         { required: false }
+      CLAUDE_CODE_OAUTH_TOKEN:   { required: false }
+      AI_LAYER_APP_ID:           { required: true }
+      AI_LAYER_APP_PRIVATE_KEY:  { required: true }
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: ai-agent-${{ github.repository }}-${{ inputs.number }}
+      cancel-in-progress: false
+    steps:
+      # App token, not GITHUB_TOKEN: events made with GITHUB_TOKEN don't trigger the next workflow.
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.AI_LAYER_APP_ID }}
+          private-key: ${{ secrets.AI_LAYER_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app.outputs.token }}
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.ai-layer-repo }}
+          ref: ${{ inputs.ai-layer-ref }}
+          path: .ai-layer
+
+      - name: Configure git
+        run: |
+          echo ".ai-layer/" >> .git/info/exclude
+          git config user.name  "${{ steps.app.outputs.app-slug }}[bot]"
+          git config user.email "${{ steps.app.outputs.app-slug }}[bot]@users.noreply.github.com"
+
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ steps.app.outputs.token }}
+          prompt: |
+            You are the `${{ inputs.agent }}` agent of the AI layer.
+            Read `.ai-layer/.claude/agents/${{ inputs.agent }}.md` and follow it exactly.
+            Repository: ${{ github.repository }}
+            Task: ${{ inputs.task }}
+            Use the `gh` CLI for GitHub (GH_TOKEN is set). Never commit anything under `.ai-layer/`.
+          claude_args: >-
+            --model ${{ inputs.model }}
+            --max-turns ${{ inputs.max-turns }}
+            --allowedTools "${{ inputs.allowed-tools }}"

@@ -1,0 +1,17 @@
+# Copy this file into an app repo at .github/workflows/ai-sdlc.yml
+name: ai-sdlc
+
+on:
+  issues:
+    types: [labeled, closed]
+  pull_request:
+    types: [labeled, unlabeled]
+  push:
+    branches: [main]
+
+jobs:
+  ai-sdlc:
+    uses: kaldren/ai-layer/.github/workflows/ai-sdlc.yml@main
+    secrets: inherit
+    with:
+      deploy-command: ""   # e.g. "npm ci && npm run deploy"
