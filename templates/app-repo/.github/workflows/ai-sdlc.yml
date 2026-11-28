@@ -12,10 +12,13 @@ on:
 permissions:
   contents: read
   id-token: write   # keyless Claude API auth
+  deployments: read # wait for hosted deploys
 
 jobs:
   ai-sdlc:
     uses: kaldren/ai-layer/.github/workflows/ai-sdlc.yml@main
     secrets: inherit
     with:
-      deploy-command: ""   # e.g. "npm ci && npm run deploy"
+      deploy-command: ""       # e.g. "npm ci && npm run deploy" (you deploy)
+      deploy-environment: ""   # e.g. "Production" (host deploys from git: Vercel/Netlify/Render)
+      health-path: ""          # e.g. "/health"
