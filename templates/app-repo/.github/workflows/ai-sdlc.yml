@@ -13,6 +13,7 @@ permissions:
   contents: read
   id-token: write   # keyless Claude API auth
   deployments: read # wait for hosted deploys
+  statuses: read
 
 jobs:
   ai-sdlc:
@@ -20,5 +21,6 @@ jobs:
     secrets: inherit
     with:
       deploy-command: ""       # e.g. "npm ci && npm run deploy" (you deploy)
-      deploy-environment: ""   # e.g. "Production" (host deploys from git: Vercel/Netlify/Render)
+      deploy-wait-for: ""      # host deploys from git: "Vercel" (commit status) or a deployment env like "Production"
+      deploy-url: ""           # e.g. "https://my-app.vercel.app"
       health-path: ""          # e.g. "/health"

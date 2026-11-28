@@ -7,10 +7,11 @@ on:
   workflow_call:
     inputs:
       deploy-command: { type: string, default: "" }   # shell command run on push to main; empty = none
-      # Hosts that deploy from git (Vercel, Netlify, Render) post GitHub deployments.
-      # Set this to wait for the one for the pushed commit, e.g. "Production".
-      deploy-environment: { type: string, default: "" }
-      health-path:    { type: string, default: "" }     # e.g. "/health": must return 2xx on the deployed URL
+      # Hosts that deploy from git report back on the commit. Name what to wait for:
+      # a commit status context (Vercel: "Vercel") or a GitHub deployment environment (e.g. "Production").
+      deploy-wait-for: { type: string, default: "" }
+      deploy-url:     { type: string, default: "" }     # live URL, e.g. https://my-app.vercel.app (else taken from the deployment)
+      health-path:    { type: string, default: "" }     # e.g. "/health": must return 2xx on the live URL
       model:          { type: string, default: "claude-opus-5-5" }
       ai-layer-ref:   { type: string, default: "main" }
     secrets:
@@ -23,6 +24,7 @@ permissions:
   contents: read
   id-token: write
   deployments: read
+  statuses: read
 
 jobs:
   # 1. intent -> PRD. Only for collaborators (or bots), so strangers can't spend your tokens.
@@ -144,6 +146,7 @@ jobs:
     permissions:
       contents: read
       deployments: read
+      statuses: read
     steps:
       - uses: actions/checkout@v4
       - name: Deploy
@@ -154,33 +157,41 @@ jobs:
 
       - name: Wait for hosted deployment
         id: wait
-        if: inputs.deploy-environment != ''
+        if: inputs.deploy-wait-for != ''
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          ENVIRONMENT: ${{ inputs.deploy-environment }}
+          WAIT_FOR: ${{ inputs.deploy-wait-for }}
+          DEPLOY_URL: ${{ inputs.deploy-url }}
         run: |
-          # Poll up to 10 minutes for the deployment of this commit to finish.
+          done_ok() { echo "url=${DEPLOY_URL:-$1}" >> "$GITHUB_OUTPUT"; echo "Deployed: ${DEPLOY_URL:-$1}"; exit 0; }
+          # Poll up to 10 minutes for this commit's deployment to finish.
           for _ in $(seq 1 60); do
-            dep=$(gh api "repos/$GH_REPO/deployments?sha=$GITHUB_SHA&per_page=100" \
-              | jq -r --arg e "$ENVIRONMENT" '[.[] | select(.environment | startswith($e))][0].id // empty')
-            if [ -n "$dep" ]; then
-              st=$(gh api "repos/$GH_REPO/deployments/$dep/statuses?per_page=1" | jq -c '.[0] // {}')
-              state=$(echo "$st" | jq -r '.state // "pending"')
-              echo "Deployment $dep: $state"
+            # 1) Commit status (Vercel). Newest first.
+            st=$(gh api "repos/$GH_REPO/commits/$GITHUB_SHA/statuses?per_page=100" \
+              | jq -c --arg w "$WAIT_FOR" '[.[] | select(.context | startswith($w))][0] // empty')
+            if [ -n "$st" ]; then
+              state=$(echo "$st" | jq -r .state); echo "Status '$WAIT_FOR': $state"
               case "$state" in
-                success)
-                  url=$(echo "$st" | jq -r '.environment_url // .target_url')
-                  echo "url=$url" >> "$GITHUB_OUTPUT"; echo "Deployed: $url"; exit 0 ;;
-                failure|error|inactive)
-                  echo "::error::Deployment $state: $(echo "$st" | jq -r '.target_url // .log_url // ""')"; exit 1 ;;
+                success) done_ok "" ;;
+                failure|error) echo "::error::Deployment $state: $(echo "$st" | jq -r .target_url)"; exit 1 ;;
               esac
-            else
-              echo "Waiting for a '$ENVIRONMENT' deployment of ${GITHUB_SHA::7}..."
             fi
+            # 2) GitHub deployment (Netlify, Render, others).
+            dep=$(gh api "repos/$GH_REPO/deployments?sha=$GITHUB_SHA&per_page=100" \
+              | jq -r --arg w "$WAIT_FOR" '[.[] | select(.environment | startswith($w))][0].id // empty')
+            if [ -n "$dep" ]; then
+              ds=$(gh api "repos/$GH_REPO/deployments/$dep/statuses?per_page=1" | jq -c '.[0] // {}')
+              state=$(echo "$ds" | jq -r '.state // "pending"'); echo "Deployment '$WAIT_FOR': $state"
+              case "$state" in
+                success) done_ok "$(echo "$ds" | jq -r '.environment_url // .target_url')" ;;
+                failure|error|inactive) echo "::error::Deployment $state: $(echo "$ds" | jq -r '.log_url // .target_url // ""')"; exit 1 ;;
+              esac
+            fi
+            [ -z "$st$dep" ] && echo "Waiting for '$WAIT_FOR' on ${GITHUB_SHA::7}..."
             sleep 10
           done
-          echo "::error::Timed out waiting for the '$ENVIRONMENT' deployment."; exit 1
+          echo "::error::Timed out waiting for '$WAIT_FOR'."; exit 1
 
       - name: Health check
         if: inputs.health-path != '' && steps.wait.outputs.url != ''

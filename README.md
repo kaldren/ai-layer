@@ -41,7 +41,7 @@ Labels move each issue from one step to the next:
 3. The `planner` agent creates ordered tickets. Only the first one gets `ready`.
 4. The `developer` agent opens a PR. The `reviewer` agent either approves it and turns on auto-merge, or requests changes (max 2 rounds, then `needs-human`).
 5. When a merge closes a ticket, the next ticket gets `ready`. When the last one closes, the PRD issue closes.
-6. A push to main runs your deploy command. If the deploy fails, a bug intent is opened.
+6. A push to main deploys: either your `deploy-command`, or the step waits for a host that deploys from git (`deploy-wait-for: Vercel`). Then it checks `health-path` on the live URL. If anything fails, a bug intent is opened.
 
 ### Plug in an app repo
 
