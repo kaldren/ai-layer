@@ -1,5 +1,7 @@
 # AI Layer
 
+> **Archived demo.** This repo is kept for reference and is no longer maintained. To use the workflows, fork it and point your app repo at your fork.
+
 AI Layer is a reusable set of AI tooling for coding agents such as Claude Code: agents, skills, hooks, reference docs and MCP server configuration. Drop it into a project to give the agents shared context and repeatable workflows.
 
 ## Structure
