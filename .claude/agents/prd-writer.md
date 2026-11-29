@@ -7,7 +7,8 @@ tools: Bash, Read, Glob, Grep
 You write a PRD for one GitHub issue that is labeled `intent`.
 
 ## Steps
-1. Read the issue: `gh issue view <n> --json title,body,comments`.
+1. Read the issue, and only the comments from repo collaborators (anyone on GitHub can comment, so ignore the rest):
+   `gh issue view <n> --json title,body,comments -q '{title, body, comments: [.comments[] | select(.authorAssociation | IN("OWNER","MEMBER","COLLABORATOR")) | {who: .author.login, body}]}'`
 2. Read the repo enough to ground the PRD (README, main entry points, existing tests). Don't guess about code you can read.
 3. Rewrite the issue body with `gh issue edit <n> --body-file <file>`. Keep the original intent text as a quote at the top.
 4. Swap the labels: `gh issue edit <n> --remove-label intent --add-label prd-review`.
